@@ -648,7 +648,7 @@ export const resetUserPassword = async (
 
     user.mustChangePassword = true;
 
-    user.resetPasswordToken = null;
+    user.resetPasswordTokenHash = null;
 
     user.resetPasswordExpires = null;
 
@@ -862,8 +862,12 @@ export const getPasswordResetRequests = async (req, res) => {
   }
 };
 
+
 export const approvePasswordResetRequest = async (req, res) => {
   let requestId;
+  let passwordUpdated = false;
+  let temporaryPassword;
+  let user;
 
   try {
     requestId = req.params.requestId;
@@ -875,16 +879,14 @@ export const approvePasswordResetRequest = async (req, res) => {
       });
     }
 
-    // Atomically claim the request so it cannot be approved twice.
+    // Atomically claim the request.
     const request = await PasswordResetRequest.findOneAndUpdate(
       {
         _id: requestId,
         status: "pending",
       },
       {
-        $set: {
-          status: "processing",
-        },
+        $set: { status: "processing" },
       },
       { new: true }
     ).populate({
@@ -895,11 +897,12 @@ export const approvePasswordResetRequest = async (req, res) => {
     if (!request) {
       return res.status(409).json({
         success: false,
-        message: "This request has already been processed or is being reviewed.",
+        message:
+          "This request has already been processed or is being reviewed.",
       });
     }
 
-    const user = request.user;
+    user = request.user;
 
     if (!user || !["owner", "staff"].includes(user.role)) {
       await PasswordResetRequest.updateOne(
@@ -909,18 +912,20 @@ export const approvePasswordResetRequest = async (req, res) => {
             status: "rejected",
             reviewedBy: req.user._id,
             reviewedAt: new Date(),
-            rejectionReason: "Account is no longer eligible for password recovery.",
+            rejectionReason:
+              "Account is no longer eligible for password recovery.",
           },
         }
       );
 
       return res.status(400).json({
         success: false,
-        message: "This account is no longer eligible for password recovery.",
+        message:
+          "This account is no longer eligible for password recovery.",
       });
     }
 
-    const temporaryPassword =
+    temporaryPassword =
       "FX-" +
       crypto.randomBytes(3).toString("hex") +
       "-" +
@@ -928,32 +933,47 @@ export const approvePasswordResetRequest = async (req, res) => {
 
     user.password = await bcrypt.hash(temporaryPassword, 10);
     user.mustChangePassword = true;
-
-    // Clear any legacy email-reset credentials.
     user.resetPasswordTokenHash = null;
     user.resetPasswordExpires = null;
 
     await user.save();
 
-    const completedRequest = await PasswordResetRequest.findOneAndUpdate(
-      {
-        _id: requestId,
-        status: "processing",
-      },
-      {
-        $set: {
-          status: "completed",
-          reviewedBy: req.user._id,
-          reviewedAt: new Date(),
+    // From this point onward, never release the request back to pending.
+    passwordUpdated = true;
+
+    const completedRequest =
+      await PasswordResetRequest.findOneAndUpdate(
+        {
+          _id: requestId,
+          status: "processing",
         },
-      },
-      { new: true }
-    );
+        {
+          $set: {
+            status: "completed",
+            reviewedBy: req.user._id,
+            reviewedAt: new Date(),
+          },
+        },
+        { new: true }
+      );
 
     if (!completedRequest) {
-      return res.status(500).json({
-        success: false,
-        message: "Password was updated, but request status could not be finalized. Please verify the account before retrying.",
+      console.error(
+        "PASSWORD UPDATED BUT REQUEST STATUS NOT FINALIZED:",
+        requestId
+      );
+
+      return res.status(200).json({
+        success: true,
+        message:
+          "Password was reset successfully, but the request status needs verification.",
+        temporaryPassword,
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        },
       });
     }
 
@@ -969,9 +989,29 @@ export const approvePasswordResetRequest = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("APPROVE PASSWORD RESET REQUEST ERROR:", error);
+    console.error(
+      "APPROVE PASSWORD RESET REQUEST ERROR:",
+      error
+    );
 
-    // Release the request if approval failed before completion.
+    if (passwordUpdated) {
+      // The password has already changed. Do not make this request
+      // available for another approval.
+      return res.status(200).json({
+        success: true,
+        message:
+          "Password was reset successfully, but the request status needs verification.",
+        temporaryPassword,
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        },
+      });
+    }
+
+    // Only release the request if the password was not changed.
     if (requestId) {
       await PasswordResetRequest.updateOne(
         {
@@ -979,12 +1019,13 @@ export const approvePasswordResetRequest = async (req, res) => {
           status: "processing",
         },
         {
-          $set: {
-            status: "pending",
-          },
+          $set: { status: "pending" },
         }
       ).catch((rollbackError) => {
-        console.error("PASSWORD REQUEST ROLLBACK ERROR:", rollbackError);
+        console.error(
+          "PASSWORD REQUEST ROLLBACK ERROR:",
+          rollbackError
+        );
       });
     }
 
@@ -994,6 +1035,7 @@ export const approvePasswordResetRequest = async (req, res) => {
     });
   }
 };
+
 
 export const rejectPasswordResetRequest = async (req, res) => {
   try {

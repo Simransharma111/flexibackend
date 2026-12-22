@@ -12,7 +12,7 @@ const passwordResetRequestSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["pending", "completed", "rejected"],
+      enum: ["pending", "processing", "completed", "rejected"],
       default: "pending",
       required: true,
     },
