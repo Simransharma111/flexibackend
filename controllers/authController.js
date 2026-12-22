@@ -1,3 +1,4 @@
+import PasswordResetRequest from "../models/PasswordResetRequest.js";
 import User from "../models/User.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -527,149 +528,56 @@ export const changePassword = async (
 // FORGOT PASSWORD
 // =====================================================
 
-
 export const forgotPassword = async (req, res) => {
-  let email = "";
-
   try {
-    email = String(req.body?.email || "")
-      .trim()
-      .toLowerCase();
+    const email = req.body.email?.trim().toLowerCase();
+
+    // Always return the same response to avoid revealing
+    // whether an account exists.
+    const genericResponse = {
+      success: true,
+      message:
+        "If an eligible account exists, your password reset request has been submitted for SuperAdmin review.",
+    };
 
     if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: "Email is required.",
-      });
+      return res.status(200).json(genericResponse);
     }
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email }).select("_id role");
 
-    const genericMessage =
-      "If an account exists with this email, a password reset link has been sent.";
-
-    if (
-      !user ||
-      !["owner", "staff"].includes(user.role)
-    ) {
-      return res.status(200).json({
-        success: true,
-        message: genericMessage,
-      });
+    // SuperAdmin recovery is handled separately.
+    if (!user || !["owner", "staff"].includes(user.role)) {
+      return res.status(200).json(genericResponse);
     }
 
-    // Generate secure reset token.
-    const resetToken = crypto
-      .randomBytes(32)
-      .toString("hex");
-
-    const hashedToken = crypto
-      .createHash("sha256")
-      .update(resetToken)
-      .digest("hex");
-
-    user.resetPasswordToken = hashedToken;
-    user.resetPasswordExpires = new Date(
-      Date.now() + 15 * 60 * 1000
-    );
-
-    await user.save();
-
-    const frontendUrl = (
-      process.env.FRONTEND_URL ||
-      "https://flexiorder.vercel.app"
-    ).replace(/\/+$/, "");
-
-    const resetUrl =
-      `${frontendUrl}/reset-password/${resetToken}`;
-
-    const safeName = String(user.name || "there")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-
-    await sendEmail({
-      from: process.env.EMAIL_FROM,
-      to: user.email,
-      subject: "FlexiOrder - Reset Your Password",
-
-      text: `
-Hello ${user.name || "there"},
-
-We received a request to reset your FlexiOrder password.
-
-Reset your password using this link:
-
-${resetUrl}
-
-This link expires in 15 minutes.
-
-Regards,
-FlexiOrder Team
-      `.trim(),
-
-      html: `
-        <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:30px;color:#1f2937">
-          <h2>Reset Your FlexiOrder Password</h2>
-          <p>Hello ${safeName},</p>
-          <p>We received a request to reset your password.</p>
-
-          <p style="margin:30px 0">
-            <a href="${resetUrl}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:white;text-decoration:none;border-radius:8px">
-              Reset Password
-            </a>
-          </p>
-
-          <p>This link expires in 15 minutes.</p>
-          <p>If you did not request this, ignore this email.</p>
-          <p>FlexiOrder Team</p>
-        </div>
-      `,
+    // Avoid duplicate pending requests.
+    const existingRequest = await PasswordResetRequest.findOne({
+      user: user._id,
+      status: "pending",
     });
 
-    console.log("PASSWORD RESET EMAIL SUCCESS:", {
-      email,
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: genericMessage,
-    });
-
-  } catch (error) {
-    console.error("FORGOT PASSWORD ERROR:", {
-      name: error?.name,
-      message: error?.message,
-      statusCode: error?.statusCode,
-      stack: error?.stack,
-    });
-
-    // Remove generated token if email sending failed.
-    if (email) {
+    if (!existingRequest) {
       try {
-        await User.findOneAndUpdate(
-          { email },
-          {
-            $unset: {
-              resetPasswordToken: 1,
-              resetPasswordExpires: 1,
-            },
-          }
-        );
-      } catch (cleanupError) {
-        console.error(
-          "TOKEN CLEANUP ERROR:",
-          cleanupError.message
-        );
+        await PasswordResetRequest.create({
+          user: user._id,
+          status: "pending",
+        });
+      } catch (error) {
+        // Another simultaneous request may have created it.
+        if (error.code !== 11000) {
+          throw error;
+        }
       }
     }
 
+    return res.status(200).json(genericResponse);
+  } catch (error) {
+    console.error("FORGOT PASSWORD REQUEST ERROR:", error);
+
     return res.status(500).json({
       success: false,
-      message:
-        "Unable to send password reset email. Please try again later.",
+      message: "Unable to submit your request. Please try again later.",
     });
   }
 };

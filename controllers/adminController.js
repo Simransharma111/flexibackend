@@ -1,3 +1,4 @@
+import PasswordResetRequest from "../models/PasswordResetRequest.js";
 import mongoose from "mongoose";
 import Hotel from "../models/Hotel.js";
 import User from "../models/User.js";
@@ -828,6 +829,221 @@ export const extendSubscription = async (
       success: false,
       message:
         "Unable to extend subscription",
+    });
+  }
+};
+
+export const getPasswordResetRequests = async (req, res) => {
+  try {
+    const requests = await PasswordResetRequest.find({
+      status: "pending",
+    })
+      .populate({
+        path: "user",
+        select: "name email role hotelId",
+        populate: {
+          path: "hotelId",
+          select: "name",
+        },
+      })
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      requests,
+    });
+  } catch (error) {
+    console.error("GET PASSWORD RESET REQUESTS ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch password reset requests",
+    });
+  }
+};
+
+export const approvePasswordResetRequest = async (req, res) => {
+  let requestId;
+
+  try {
+    requestId = req.params.requestId;
+
+    if (!mongoose.Types.ObjectId.isValid(requestId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request ID",
+      });
+    }
+
+    // Atomically claim the request so it cannot be approved twice.
+    const request = await PasswordResetRequest.findOneAndUpdate(
+      {
+        _id: requestId,
+        status: "pending",
+      },
+      {
+        $set: {
+          status: "processing",
+        },
+      },
+      { new: true }
+    ).populate({
+      path: "user",
+      select: "name email role",
+    });
+
+    if (!request) {
+      return res.status(409).json({
+        success: false,
+        message: "This request has already been processed or is being reviewed.",
+      });
+    }
+
+    const user = request.user;
+
+    if (!user || !["owner", "staff"].includes(user.role)) {
+      await PasswordResetRequest.updateOne(
+        { _id: requestId, status: "processing" },
+        {
+          $set: {
+            status: "rejected",
+            reviewedBy: req.user._id,
+            reviewedAt: new Date(),
+            rejectionReason: "Account is no longer eligible for password recovery.",
+          },
+        }
+      );
+
+      return res.status(400).json({
+        success: false,
+        message: "This account is no longer eligible for password recovery.",
+      });
+    }
+
+    const temporaryPassword =
+      "FX-" +
+      crypto.randomBytes(3).toString("hex") +
+      "-" +
+      crypto.randomBytes(2).toString("hex");
+
+    user.password = await bcrypt.hash(temporaryPassword, 10);
+    user.mustChangePassword = true;
+
+    // Clear any legacy email-reset credentials.
+    user.resetPasswordTokenHash = null;
+    user.resetPasswordExpires = null;
+
+    await user.save();
+
+    const completedRequest = await PasswordResetRequest.findOneAndUpdate(
+      {
+        _id: requestId,
+        status: "processing",
+      },
+      {
+        $set: {
+          status: "completed",
+          reviewedBy: req.user._id,
+          reviewedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!completedRequest) {
+      return res.status(500).json({
+        success: false,
+        message: "Password was updated, but request status could not be finalized. Please verify the account before retrying.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Password reset successfully.",
+      temporaryPassword,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    console.error("APPROVE PASSWORD RESET REQUEST ERROR:", error);
+
+    // Release the request if approval failed before completion.
+    if (requestId) {
+      await PasswordResetRequest.updateOne(
+        {
+          _id: requestId,
+          status: "processing",
+        },
+        {
+          $set: {
+            status: "pending",
+          },
+        }
+      ).catch((rollbackError) => {
+        console.error("PASSWORD REQUEST ROLLBACK ERROR:", rollbackError);
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to approve password reset request.",
+    });
+  }
+};
+
+export const rejectPasswordResetRequest = async (req, res) => {
+  try {
+    const { requestId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(requestId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request ID",
+      });
+    }
+
+    const rejectionReason =
+      typeof req.body?.reason === "string"
+        ? req.body.reason.trim().slice(0, 300)
+        : "";
+
+    const request = await PasswordResetRequest.findOneAndUpdate(
+      {
+        _id: requestId,
+        status: "pending",
+      },
+      {
+        $set: {
+          status: "rejected",
+          reviewedBy: req.user._id,
+          reviewedAt: new Date(),
+          rejectionReason,
+        },
+      },
+      { new: true }
+    );
+
+    if (!request) {
+      return res.status(409).json({
+        success: false,
+        message: "This request has already been processed or is being reviewed.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Password reset request rejected.",
+    });
+  } catch (error) {
+    console.error("REJECT PASSWORD RESET REQUEST ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to reject password reset request.",
     });
   }
 };

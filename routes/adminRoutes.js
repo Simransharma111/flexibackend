@@ -6,8 +6,11 @@ import {
   activateHotel,
   deactivateHotel,
   deleteHotel,resetUserPassword, getHotelStaff,
-  extendSubscription,
+  extendSubscription,getPasswordResetRequests,
+approvePasswordResetRequest,
+rejectPasswordResetRequest,
 } from "../controllers/adminController.js";
+
 
 import auth from "../middlewares/auth.js";
 import { authorizeRoles } from "../middlewares/role.js";
@@ -81,6 +84,26 @@ router.get(
 router.put(
   "/hotels/:id/subscription",
   extendSubscription
+);
+router.get(
+  "/password-reset-requests",
+  auth,
+  authorizeRoles("superadmin"),
+  getPasswordResetRequests
+);
+
+router.put(
+  "/password-reset-requests/:requestId/approve",
+  auth,
+  authorizeRoles("superadmin"),
+  approvePasswordResetRequest
+);
+
+router.put(
+  "/password-reset-requests/:requestId/reject",
+  auth,
+  authorizeRoles("superadmin"),
+  rejectPasswordResetRequest
 );
 
 export default router;
