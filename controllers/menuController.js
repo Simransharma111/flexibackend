@@ -346,9 +346,7 @@ export const deleteCategory = async (req, res) => {
 /* =====================================================
    ADD DISH
 ===================================================== */
-/* =====================================================
-   ADD DISH
-===================================================== */
+
 
 export const addDish = async (req, res) => {
   try {
@@ -366,13 +364,7 @@ export const addDish = async (req, res) => {
       });
     }
 
-    // -------------------------------------------------
-    // CATEGORY ID
-    // -------------------------------------------------
-
-    const categoryId = String(
-      req.body.categoryId || ""
-    ).trim();
+    const categoryId = String(req.body.categoryId || "").trim();
 
     if (!categoryId) {
       return res.status(400).json({
@@ -385,10 +377,6 @@ export const addDish = async (req, res) => {
         message: "Invalid category ID",
       });
     }
-
-    // -------------------------------------------------
-    // VERIFY CATEGORY BELONGS TO THIS HOTEL
-    // -------------------------------------------------
 
     const category = await MenuCategory.findOne({
       _id: categoryId,
@@ -404,34 +392,21 @@ export const addDish = async (req, res) => {
 
     const comboFields = readComboFields(req.body);
 
-    // -------------------------------------------------
-    // GST
-    // -------------------------------------------------
-
     const gst =
-      req.body.gst !== undefined &&
-      req.body.gst !== ""
+      req.body.gst !== undefined && req.body.gst !== ""
         ? Number(req.body.gst)
         : null;
 
     if (
       gst !== null &&
-      (!Number.isFinite(gst) ||
-        gst < 0 ||
-        gst > 100)
+      (!Number.isFinite(gst) || gst < 0 || gst > 100)
     ) {
       return res.status(400).json({
         message: "GST must be between 0 and 100",
       });
     }
 
-    // -------------------------------------------------
-    // SUBCATEGORY
-    // -------------------------------------------------
-
-    const subCategory = String(
-      req.body.subCategory || ""
-    ).trim();
+    const subCategory = String(req.body.subCategory || "").trim();
 
     if (
       subCategory &&
@@ -444,115 +419,54 @@ export const addDish = async (req, res) => {
       });
     }
 
-    // -------------------------------------------------
-    // CREATE DISH
-    // -------------------------------------------------
+    // Upload dish image to Cloudinary
+    let imageUrl = "";
+
+    if (req.file) {
+      const result = await uploadToCloudinary(req.file.buffer);
+      imageUrl = result.secure_url;
+    }
 
     const dish = await Menu.create({
       hotelId,
-
-      // IMPORTANT:
-      // Menu schema requires categoryId
       categoryId,
-
-      // Keep category only if your frontend/cache uses it.
-      // It is NOT the MongoDB relationship field.
       category: category.name,
-
       subCategory,
-
       name: req.body.name,
       description: req.body.description || "",
+      image: imageUrl,
 
       foodType:
-        req.body.foodType === "nonveg"
-          ? "nonveg"
-          : "veg",
+        req.body.foodType === "nonveg" ? "nonveg" : "veg",
 
-      containsEgg: toBoolean(
-        req.body.containsEgg,
-        false
-      ),
-
+      containsEgg: toBoolean(req.body.containsEgg, false),
       price: Number(req.body.price || 0),
 
       discountType: req.body.discountType || "",
-      discountValue: Number(
-        req.body.discountValue || 0
-      ),
+      discountValue: Number(req.body.discountValue || 0),
 
-      prepTime: Number(
-        req.body.prepTime || 15
-      ),
+      prepTime: Number(req.body.prepTime || 15),
 
-      isAvailable: toBoolean(
-        req.body.isAvailable,
-        true
-      ),
+      isAvailable: toBoolean(req.body.isAvailable, true),
+      isRecommended: toBoolean(req.body.isRecommended, false),
+      isBestseller: toBoolean(req.body.isBestseller, false),
+      featured: toBoolean(req.body.featured, false),
+      todaySpecial: toBoolean(req.body.todaySpecial, false),
+      isPopular: toBoolean(req.body.isPopular, false),
+      isNewArrival: toBoolean(req.body.isNewArrival, false),
+      chefChoice: toBoolean(req.body.chefChoice, false),
 
-      isRecommended: toBoolean(
-        req.body.isRecommended,
-        false
-      ),
-
-      isBestseller: toBoolean(
-        req.body.isBestseller,
-        false
-      ),
-
-      featured: toBoolean(
-        req.body.featured,
-        false
-      ),
-
-      todaySpecial: toBoolean(
-        req.body.todaySpecial,
-        false
-      ),
-
-      isPopular: toBoolean(
-        req.body.isPopular,
-        false
-      ),
-
-      isNewArrival: toBoolean(
-        req.body.isNewArrival,
-        false
-      ),
-
-      chefChoice: toBoolean(
-        req.body.chefChoice,
-        false
-      ),
-
-      spiceLevel:
-        req.body.spiceLevel || "",
-
+      spiceLevel: req.body.spiceLevel || "",
       tags: cleanTags(req.body.tags),
-
-      displayOrder: Number(
-        req.body.displayOrder || 0
-      ),
-
-      // GST:
-      // null = use hotel GST
-      // 0    = explicitly 0%
-      // 5    = 5%
-      // 12   = 12%
-      // 18   = 18%
+      displayOrder: Number(req.body.displayOrder || 0),
       gst,
 
       ...comboFields,
     });
 
-    // -------------------------------------------------
-    // RETURN POPULATED DISH
-    // -------------------------------------------------
-
-    const populatedDish =
-      await Menu.findById(dish._id).populate(
-        populateCategory
-      );
+    const populatedDish = await Menu.findById(dish._id).populate(
+      populateCategory
+    );
 
     return res.status(201).json({
       success: true,
@@ -562,14 +476,18 @@ export const addDish = async (req, res) => {
   } catch (error) {
     console.error("ADD DISH ERROR:", error);
 
-    const status = /menu type|combo configuration|included item|selection group|selection option|option names/i.test(error.message || "") ? 400 : 500;
+    const status = /menu type|combo configuration|included item|selection group|selection option|option names/i.test(
+      error.message || ""
+    )
+      ? 400
+      : 500;
+
     return res.status(status).json({
-      message:
-        error.message ||
-        "Failed to create dish",
+      message: error.message || "Failed to create dish",
     });
   }
 };
+
 
 /* =====================================================
    GET HOTEL MENU
