@@ -1,15 +1,11 @@
+
 import "dotenv/config";
 import { Resend } from "resend";
 
-const apiKey = process.env.RESEND_API_KEY;
-
-if (!apiKey) {
-  console.error("RESEND CONFIG ERROR: RESEND_API_KEY is missing.");
-}
-
+const apiKey = process.env.RESEND_API_KEY?.trim();
 const resend = apiKey ? new Resend(apiKey) : null;
 
-const sendEmail = async ({
+export const sendEmail = async ({
   from,
   to,
   subject,
@@ -17,55 +13,51 @@ const sendEmail = async ({
   html,
 }) => {
   if (!resend) {
-    throw new Error(
-      "Resend is not configured. Check RESEND_API_KEY."
-    );
+    throw new Error("RESEND_API_KEY is missing.");
   }
 
   const sender = from || process.env.EMAIL_FROM;
 
   if (!sender) {
-    throw new Error(
-      "EMAIL_FROM is missing from the environment."
-    );
+    throw new Error("EMAIL_FROM is missing.");
+  }
+
+  if (!to) {
+    throw new Error("Recipient email is missing.");
   }
 
   try {
-    const result = await resend.emails.send({
+    console.log("Sending password reset email:", {
+      sender,
+      recipient: to,
+      subject,
+    });
+
+    const { data, error } = await resend.emails.send({
       from: sender,
-      to,
+      to: [to],
       subject,
       text,
       html,
     });
 
-    if (result.error) {
-      console.error("RESEND EMAIL ERROR:", {
-        name: result.error.name,
-        message: result.error.message,
-        statusCode: result.error.statusCode,
-      });
-
-      throw new Error(
-        `Resend rejected the email: ${result.error.message}`
-      );
+    if (error) {
+      console.error("RESEND REJECTED EMAIL:", error);
+      throw new Error(error.message || "Email delivery failed.");
     }
 
-    console.log("RESEND EMAIL ACCEPTED:", {
-      id: result.data?.id,
-    });
+    console.log("RESEND ACCEPTED EMAIL:", data?.id);
 
-    return result.data;
+    return data;
   } catch (error) {
-    console.error("EMAIL SENDING ERROR:", {
-      name: error?.name,
-      message: error?.message,
-      statusCode: error?.statusCode,
+    console.error("EMAIL SERVICE FAILURE:", {
+      message: error.message,
+      name: error.name,
+      statusCode: error.statusCode,
     });
 
     throw error;
   }
 };
 
-export { sendEmail };
 export default sendEmail;
