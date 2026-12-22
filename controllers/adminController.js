@@ -1,3 +1,4 @@
+import { sendEmail } from "../config/mail.js";
 import PasswordResetRequest from "../models/PasswordResetRequest.js";
 import mongoose from "mongoose";
 import Hotel from "../models/Hotel.js";
@@ -888,7 +889,7 @@ export const approvePasswordResetRequest = async (req, res) => {
       {
         $set: { status: "processing" },
       },
-      { new: true }
+      { returnDocument: "after" }
     ).populate({
       path: "user",
       select: "name email role",
@@ -954,29 +955,55 @@ export const approvePasswordResetRequest = async (req, res) => {
             reviewedAt: new Date(),
           },
         },
-        { new: true }
+       { returnDocument: "after" }
       );
 
-    if (!completedRequest) {
-      console.error(
-        "PASSWORD UPDATED BUT REQUEST STATUS NOT FINALIZED:",
-        requestId
-      );
+    let emailSent = false;
 
-      return res.status(200).json({
-        success: true,
-        message:
-          "Password was reset successfully, but the request status needs verification.",
-        temporaryPassword,
-        user: {
-          id: user._id,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-        },
-      });
-    }
+try {
+  await sendEmail({
+    to: user.email,
+    subject: "FlexiOrder - Your Password Has Been Reset",
+    text: `
+Hello ${user.name},
 
+Your FlexiOrder password has been reset by the administrator.
+
+Your temporary password is: ${temporaryPassword}
+
+Login here:
+${process.env.FRONTEND_URL}/login
+
+For security, please change your password immediately after logging in.
+
+Regards,
+FlexiOrder Team
+    `,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 24px; color: #222;">
+        <h2>Your FlexiOrder password has been reset</h2>
+        <p>Hello ${user.name},</p>
+        <p>Your password has been reset by the administrator.</p>
+        <p>Your temporary password is:</p>
+        <div style="padding: 16px; background: #f3f4f6; border-radius: 8px; font-size: 20px; font-weight: bold; letter-spacing: 1px;">
+          ${temporaryPassword}
+        </div>
+        <p>
+          <a href="${process.env.FRONTEND_URL}/login"
+             style="display: inline-block; padding: 12px 20px; background: #2563eb; color: white; text-decoration: none; border-radius: 6px;">
+            Login to FlexiOrder
+          </a>
+        </p>
+        <p>Please change your password immediately after logging in.</p>
+        <p>Regards,<br/>FlexiOrder Team</p>
+      </div>
+    `,
+  });
+
+  emailSent = true;
+} catch (emailError) {
+  console.error("PASSWORD RESET EMAIL FAILED:", emailError);
+}
     return res.status(200).json({
       success: true,
       message: "Password reset successfully.",
@@ -1066,7 +1093,7 @@ export const rejectPasswordResetRequest = async (req, res) => {
           rejectionReason,
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!request) {
