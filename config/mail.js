@@ -1,9 +1,27 @@
 
 import "dotenv/config";
-import { Resend } from "resend";
+import nodemailer from "nodemailer";
 
-const apiKey = process.env.RESEND_API_KEY?.trim();
-const resend = apiKey ? new Resend(apiKey) : null;
+const emailUser = process.env.EMAIL_USER?.trim();
+const emailPassword = process.env.EMAIL_PASSWORD?.replace(/\s/g, "");
+const emailFrom = process.env.EMAIL_FROM?.trim();
+
+const transporter =
+  emailUser && emailPassword
+    ? nodemailer.createTransport({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        auth: {
+          user: emailUser,
+          pass: emailPassword,
+        },
+        family: 4,
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 20000,
+      })
+    : null;
 
 export const sendEmail = async ({
   from,
@@ -12,48 +30,52 @@ export const sendEmail = async ({
   text,
   html,
 }) => {
-  if (!resend) {
-    throw new Error("RESEND_API_KEY is missing.");
+  if (!transporter) {
+    throw new Error(
+      "Gmail SMTP credentials are missing. Check EMAIL_USER and EMAIL_PASSWORD."
+    );
   }
 
-  const sender = from || process.env.EMAIL_FROM;
-
-  if (!sender) {
-    throw new Error("EMAIL_FROM is missing.");
-  }
+  const sender = from || emailFrom || emailUser;
 
   if (!to) {
     throw new Error("Recipient email is missing.");
   }
 
+  if (!subject) {
+    throw new Error("Email subject is missing.");
+  }
+
   try {
-    console.log("Sending password reset email:", {
-      sender,
+    console.log("Sending email through Gmail SMTP:", {
       recipient: to,
       subject,
     });
 
-    const { data, error } = await resend.emails.send({
+    const info = await transporter.sendMail({
       from: sender,
-      to: [to],
+      to,
       subject,
       text,
       html,
     });
 
-    if (error) {
-      console.error("RESEND REJECTED EMAIL:", error);
-      throw new Error(error.message || "Email delivery failed.");
+    console.log("GMAIL EMAIL ACCEPTED:", {
+      messageId: info.messageId,
+      accepted: info.accepted,
+      rejected: info.rejected,
+    });
+
+    if (!info.accepted?.length) {
+      throw new Error("Gmail did not accept the recipient.");
     }
 
-    console.log("RESEND ACCEPTED EMAIL:", data?.id);
-
-    return data;
+    return info;
   } catch (error) {
-    console.error("EMAIL SERVICE FAILURE:", {
+    console.error("GMAIL EMAIL FAILURE:", {
       message: error.message,
-      name: error.name,
-      statusCode: error.statusCode,
+      code: error.code,
+      responseCode: error.responseCode,
     });
 
     throw error;
