@@ -527,11 +527,14 @@ export const changePassword = async (
 // FORGOT PASSWORD
 // =====================================================
 
+
 export const forgotPassword = async (req, res) => {
-  let email;
+  let email = "";
 
   try {
-    email = req.body?.email?.trim().toLowerCase();
+    email = String(req.body?.email || "")
+      .trim()
+      .toLowerCase();
 
     if (!email) {
       return res.status(400).json({
@@ -547,7 +550,7 @@ export const forgotPassword = async (req, res) => {
 
     if (
       !user ||
-      (user.role !== "owner" && user.role !== "staff")
+      !["owner", "staff"].includes(user.role)
     ) {
       return res.status(200).json({
         success: true,
@@ -555,8 +558,10 @@ export const forgotPassword = async (req, res) => {
       });
     }
 
-    // Generate a secure token and store only its hash.
-    const resetToken = crypto.randomBytes(32).toString("hex");
+    // Generate secure reset token.
+    const resetToken = crypto
+      .randomBytes(32)
+      .toString("hex");
 
     const hashedToken = crypto
       .createHash("sha256")
@@ -571,7 +576,8 @@ export const forgotPassword = async (req, res) => {
     await user.save();
 
     const frontendUrl = (
-      process.env.FRONTEND_URL || "http://localhost:5173"
+      process.env.FRONTEND_URL ||
+      "https://flexiorder.vercel.app"
     ).replace(/\/+$/, "");
 
     const resetUrl =
@@ -588,57 +594,63 @@ export const forgotPassword = async (req, res) => {
       from: process.env.EMAIL_FROM,
       to: user.email,
       subject: "FlexiOrder - Reset Your Password",
+
       text: `
 Hello ${user.name || "there"},
 
 We received a request to reset your FlexiOrder password.
 
-Use this link to create a new password:
+Reset your password using this link:
+
 ${resetUrl}
 
-This link expires in 15 minutes. If you did not request a reset, ignore this email.
+This link expires in 15 minutes.
 
 Regards,
 FlexiOrder Team
       `.trim(),
+
       html: `
         <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:30px;color:#1f2937">
           <h2>Reset Your FlexiOrder Password</h2>
           <p>Hello ${safeName},</p>
-          <p>We received a request to reset your FlexiOrder password.</p>
+          <p>We received a request to reset your password.</p>
+
           <p style="margin:30px 0">
-            <a href="${resetUrl}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold">
+            <a href="${resetUrl}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:white;text-decoration:none;border-radius:8px">
               Reset Password
             </a>
           </p>
-          <p>This link expires in <strong>15 minutes</strong>.</p>
-          <p>If you did not request a password reset, you can safely ignore this email.</p>
-          <hr style="margin:30px 0;border:0;border-top:1px solid #e5e7eb">
-          <p style="font-size:12px;color:#6b7280">FlexiOrder</p>
+
+          <p>This link expires in 15 minutes.</p>
+          <p>If you did not request this, ignore this email.</p>
+          <p>FlexiOrder Team</p>
         </div>
       `,
+    });
+
+    console.log("PASSWORD RESET EMAIL SUCCESS:", {
+      email,
     });
 
     return res.status(200).json({
       success: true,
       message: genericMessage,
     });
+
   } catch (error) {
     console.error("FORGOT PASSWORD ERROR:", {
       name: error?.name,
       message: error?.message,
       statusCode: error?.statusCode,
+      stack: error?.stack,
     });
 
-    // Clear the reset token only if email sending failed
-    // after the token was saved.
+    // Remove generated token if email sending failed.
     if (email) {
       try {
         await User.findOneAndUpdate(
-          {
-            email,
-            resetPasswordToken: { $exists: true },
-          },
+          { email },
           {
             $unset: {
               resetPasswordToken: 1,
@@ -647,10 +659,10 @@ FlexiOrder Team
           }
         );
       } catch (cleanupError) {
-        console.error("RESET TOKEN CLEANUP ERROR:", {
-          name: cleanupError?.name,
-          message: cleanupError?.message,
-        });
+        console.error(
+          "TOKEN CLEANUP ERROR:",
+          cleanupError.message
+        );
       }
     }
 
@@ -661,6 +673,7 @@ FlexiOrder Team
     });
   }
 };
+
 // =====================================================
 // RESET PASSWORD
 // =====================================================
